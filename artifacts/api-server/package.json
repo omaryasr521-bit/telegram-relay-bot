@@ -12,12 +12,16 @@
   "dependencies": {
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
+    "big-integer": "^1.6.52",
     "cookie-parser": "^1.4.7",
     "cors": "^2",
     "drizzle-orm": "catalog:",
     "express": "^5",
+    "grammy": "^1.42.0",
+    "input": "^1.0.1",
     "pino": "^9",
-    "pino-http": "^10"
+    "pino-http": "^10",
+    "telegram": "^2.26.22"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
