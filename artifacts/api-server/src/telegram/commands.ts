@@ -16,22 +16,20 @@ import {
 } from "./transfer";
 
 const HELP = `🤖 *أوامر بوت التحكم*
-(اضغط على أي أمر لنسخه)
 
-\`/start\`
-\`/help\`
+\`/start\` — عرض هذه الرسالة
+\`/help\` — عرض هذه الرسالة
 
 📥 *إدارة بوتات النقل:*
-\`/addbot 123456:ABC...\`
-\`/removebot @username\`
-\`/listbots\`
+\`/addbot\` — إضافة بوت نقل (متبوع بالتوكن)
+\`/removebot\` — حذف بوت نقل (متبوع بالـ id أو username)
+\`/listbots\` — عرض كل البوتات
 
 🔄 *إدارة النقل:*
-\`/transfer -100xxxx -100yyyy\`
-\`/transfer -100xxxx -100yyyy 500\`
-\`/pause\`
-\`/resume\`
-\`/status\`
+\`/transfer\` — بدء نقل (متبوع بـ source_id ثم target_id ثم start_id اختياري)
+\`/pause\` — إيقاف مؤقت
+\`/resume\` — استئناف
+\`/status\` — حالة النقل الحالي
 
 📡 *معرفة الـ ID:*
 أرسل كلمة \`id\` في أي قناة أنا فيها وراح أرد بمعرف القناة.
