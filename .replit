@@ -27,7 +27,6 @@ externalPort = 8080
 localPort = 8081
 externalPort = 80
 
-[userenv]
-
-[userenv.shared]
-TELEGRAM_OWNER_IDS = "7937693607,7942314935"
+[[ports]]
+localPort = 8082
+externalPort = 3000
