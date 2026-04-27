@@ -2,7 +2,7 @@ import { TelegramClient, Api } from "telegram";
 import { NewMessage, type NewMessageEvent } from "telegram/events/index.js";
 import bigInt from "big-integer";
 import { logger } from "../lib/logger";
-import { getOwnerId } from "./userbot";
+import { getOwnerIds, isOwner } from "./userbot";
 import {
   addWorkerBot,
   removeWorkerBot,
@@ -266,7 +266,7 @@ async function handleOwnerCommand(
 }
 
 export async function registerHandlers(client: TelegramClient): Promise<void> {
-  const ownerId = getOwnerId();
+  const ownerIds = getOwnerIds();
 
   client.addEventHandler(async (event: NewMessageEvent) => {
     const message = event.message;
@@ -274,12 +274,11 @@ export async function registerHandlers(client: TelegramClient): Promise<void> {
 
     try {
       const text = (message.message || "").trim();
-      const isOwner =
-        ownerId !== null &&
-        getSenderId(message) === ownerId &&
-        isPrivateChat(message);
+      const senderId = getSenderId(message);
+      const isOwnerMsg =
+        isOwner(senderId) && isPrivateChat(message);
 
-      if (isOwner && text.startsWith("/")) {
+      if (isOwnerMsg && text.startsWith("/")) {
         await handleOwnerCommand(client, message);
         return;
       }
@@ -292,5 +291,8 @@ export async function registerHandlers(client: TelegramClient): Promise<void> {
     }
   }, new NewMessage({}));
 
-  logger.info({ ownerId: ownerId?.toString() }, "Userbot handlers registered");
+  logger.info(
+    { ownerIds: Array.from(ownerIds).map((x) => x.toString()) },
+    "Userbot handlers registered",
+  );
 }

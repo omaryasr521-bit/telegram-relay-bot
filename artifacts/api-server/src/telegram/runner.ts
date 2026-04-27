@@ -2,7 +2,7 @@ import { logger } from "../lib/logger";
 import {
   startUserbotIfReady,
   getApiCredentials,
-  getOwnerId,
+  getOwnerIds,
   isUserbotAuthorized,
 } from "./userbot";
 import { registerHandlers } from "./commands";
@@ -12,14 +12,14 @@ let initialized = false;
 
 export async function bootstrapTelegram(): Promise<void> {
   const creds = getApiCredentials();
-  const owner = getOwnerId();
+  const owners = getOwnerIds();
   if (!creds) {
     logger.warn(
       "TELEGRAM_API_ID / TELEGRAM_API_HASH not set — userbot disabled",
     );
     return;
   }
-  if (!owner) {
+  if (owners.size === 0) {
     logger.warn("TELEGRAM_OWNER_ID not set — userbot disabled");
     return;
   }

@@ -15,14 +15,30 @@ export function getApiCredentials(): { apiId: number; apiHash: string } | null {
   return { apiId, apiHash };
 }
 
-export function getOwnerId(): bigint | null {
-  const id = process.env["TELEGRAM_OWNER_ID"];
-  if (!id) return null;
-  try {
-    return BigInt(id);
-  } catch {
-    return null;
+export function getOwnerIds(): Set<bigint> {
+  const ids = new Set<bigint>();
+  const sources = [
+    process.env["TELEGRAM_OWNER_ID"],
+    process.env["TELEGRAM_OWNER_IDS"],
+  ];
+  for (const src of sources) {
+    if (!src) continue;
+    for (const part of src.split(/[,\s]+/)) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      try {
+        ids.add(BigInt(trimmed));
+      } catch {
+        /* skip invalid */
+      }
+    }
   }
+  return ids;
+}
+
+export function isOwner(id: bigint | null | undefined): boolean {
+  if (id === null || id === undefined) return false;
+  return getOwnerIds().has(id);
 }
 
 export async function getUserbot(): Promise<TelegramClient | null> {
