@@ -24,20 +24,49 @@ function toBigInt(input: bigint | number | string): bigInt.BigInteger {
   return bigInt(input.toString());
 }
 
+const peerCache = new Map<string, Api.TypeInputPeer>();
+let dialogsLoaded = false;
+
+async function ensureDialogsLoaded(client: TelegramClient): Promise<void> {
+  if (dialogsLoaded) return;
+  try {
+    await client.getDialogs({ limit: 200 });
+    dialogsLoaded = true;
+  } catch (err) {
+    logger.warn({ err }, "Failed to preload dialogs");
+  }
+}
+
 async function resolvePeer(
   client: TelegramClient,
   chatId: bigint,
 ): Promise<Api.TypeInputPeer> {
-  const idStr = chatId.toString();
-  if (idStr.startsWith("-100")) {
-    const channelId = toBigInt(idStr.slice(4));
-    return new Api.InputPeerChannel({
-      channelId,
-      accessHash: bigInt(0),
-    }) as unknown as Api.TypeInputPeer;
+  const key = chatId.toString();
+  const cached = peerCache.get(key);
+  if (cached) return cached;
+
+  await ensureDialogsLoaded(client);
+
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const peer = (await client.getInputEntity(
+        key,
+      )) as Api.TypeInputPeer;
+      peerCache.set(key, peer);
+      return peer;
+    } catch (err) {
+      lastErr = err;
+      try {
+        await client.getDialogs({ limit: 200 });
+      } catch {
+        /* ignore */
+      }
+    }
   }
-  const entity = await client.getEntity(chatId.toString());
-  return (await client.getInputEntity(entity)) as Api.TypeInputPeer;
+  throw new Error(
+    `Cannot resolve channel ${key}. تأكّد أن حساب الـ userbot عضو في القناة. (${lastErr instanceof Error ? lastErr.message : String(lastErr)})`,
+  );
 }
 
 async function fetchMessages(

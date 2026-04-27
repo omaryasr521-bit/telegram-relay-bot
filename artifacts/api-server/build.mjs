@@ -33,6 +33,7 @@ async function buildAll() {
       "utf-8-validate",
       "websocket",
       "telegram",
+      "big-integer",
       "grammy",
       "sharp",
       "better-sqlite3",
