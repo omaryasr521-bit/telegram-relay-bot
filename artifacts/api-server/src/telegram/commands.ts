@@ -289,7 +289,7 @@ export async function registerHandlers(client: TelegramClient): Promise<void> {
     } catch (err) {
       logger.error({ err }, "Handler error");
     }
-  }, new NewMessage({}));
+  }, new NewMessage({ incoming: true, outgoing: true }));
 
   logger.info(
     { ownerIds: Array.from(ownerIds).map((x) => x.toString()) },
