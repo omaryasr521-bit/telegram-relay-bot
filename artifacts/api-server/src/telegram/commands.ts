@@ -13,26 +13,95 @@ import {
   pauseAllJobs,
   resumeLatestJob,
   getLatestJob,
+  setLatestJobStartId,
 } from "./transfer";
 
-const HELP = `🤖 *أوامر بوت التحكم*
+const COMMAND_ALIASES: Record<string, string> = {
+  "/h": "/help",
+  "/?": "/help",
+  "/start": "/help",
+  "/a": "/addbot",
+  "/add": "/addbot",
+  "/r": "/removebot",
+  "/rm": "/removebot",
+  "/del": "/removebot",
+  "/l": "/listbots",
+  "/list": "/listbots",
+  "/bots": "/listbots",
+  "/t": "/transfer",
+  "/copy": "/transfer",
+  "/c": "/transfer",
+  "/p": "/pause",
+  "/stop": "/pause",
+  "/go": "/resume",
+  "/play": "/resume",
+  "/s": "/status",
+  "/st": "/status",
+  "/f": "/from",
+};
 
-\`/start\` — عرض هذه الرسالة
-\`/help\` — عرض هذه الرسالة
+function parseTransferArgs(args: string[]): {
+  source: bigint;
+  target: bigint;
+  start: number;
+} | null {
+  const numbers: string[] = [];
+  for (const a of args) {
+    const cleaned = a.trim().replace(/^[،,]+|[،,]+$/g, "");
+    if (/^-?\d+$/.test(cleaned)) numbers.push(cleaned);
+  }
+  if (numbers.length < 2) return null;
+  try {
+    const source = BigInt(numbers[0]!);
+    const target = BigInt(numbers[1]!);
+    const start = numbers[2] ? Number(numbers[2]) : 1;
+    if (!Number.isFinite(start) || start < 1) return null;
+    return { source, target, start };
+  } catch {
+    return null;
+  }
+}
 
-📥 *إدارة بوتات النقل:*
-\`/addbot\` — إضافة بوت نقل (متبوع بالتوكن)
-\`/removebot\` — حذف بوت نقل (متبوع بالـ id أو username)
-\`/listbots\` — عرض كل البوتات
+const HELP = `🤖 *أوامر مختصرة (حرف واحد)*
 
-🔄 *إدارة النقل:*
-\`/transfer\` — بدء نقل (متبوع بـ source_id ثم target_id ثم start_id اختياري)
-\`/pause\` — إيقاف مؤقت
-\`/resume\` — استئناف
-\`/status\` — حالة النقل الحالي
+\`/h\` — المساعدة
+\`/a\` — إضافة بوت (بعده التوكن)
+\`/r\` — حذف بوت (بعده username أو id)
+\`/l\` — قائمة البوتات
+\`/t\` — بدء النقل
+\`/f\` — تغيير رقم بداية المهمة الحالية
+\`/p\` — إيقاف
+\`/go\` — استئناف
+\`/s\` — حالة النقل
+
+📥 *إضافة بوت:*
+\`/a 123456:ABC...\`
+
+📥 *حذف بوت:*
+\`/r @bot_username\`
+
+🔄 *بدء النقل (3 طرق):*
+
+١) من رقم لرقم:
+\`/t -100xxxx -100yyyy\`
+
+٢) من رقم لرقم وابدأ من رسالة معينة:
+\`/t -100xxxx -100yyyy 500\`
+
+٣) صيغة عربية:
+\`/t من -100xxxx الى -100yyyy\`
+\`/t من -100xxxx الى -100yyyy ابدأ من 500\`
+
+⏯️ *تغيير نقطة البداية بعد ما بدأ:*
+\`/f 1000\`  → ينتقل للرسالة 1000 ويكمل منها
 
 📡 *معرفة الـ ID:*
-أرسل كلمة \`id\` في أي قناة أنا فيها وراح أرد بمعرف القناة.
+أرسل كلمة \`id\` في أي قناة أنا فيها.
+
+💡 *مثال كامل:*
+1) أرسل \`id\` في القناة المصدر
+2) أرسل \`id\` في القناة الهدف
+3) أرسل: \`/t -100123 -100456\`
 `;
 
 function getChatId(message: Api.Message): bigint | null {
@@ -115,7 +184,8 @@ async function handleOwnerCommand(
   if (!text.startsWith("/")) return;
 
   const [rawCmd, ...args] = text.split(/\s+/);
-  const cmd = rawCmd!.split("@")[0]!.toLowerCase();
+  const rawLower = rawCmd!.split("@")[0]!.toLowerCase();
+  const cmd = COMMAND_ALIASES[rawLower] ?? rawLower;
 
   switch (cmd) {
     case "/start":
@@ -176,38 +246,60 @@ async function handleOwnerCommand(
     }
 
     case "/transfer": {
-      if (args.length < 2) {
+      const parsed = parseTransferArgs(args);
+      if (!parsed) {
         await reply(
           client,
           message,
-          "الاستخدام: /transfer <source_id> <target_id> [start_id]",
+          "❌ ما فهمت الأرقام. أرسل:\n`/t -100xxxx -100yyyy`\nأو:\n`/t من -100xxxx الى -100yyyy ابدأ من 500`",
         );
         return;
       }
       try {
-        const sourceChatId = BigInt(args[0]!);
-        const targetChatId = BigInt(args[1]!);
-        const startId = args[2] ? Number(args[2]) : 1;
         const owner = getChatId(message);
         if (!owner) {
           await reply(client, message, "ما قدرت أحدد محادثتك");
           return;
         }
         const job = await createTransferJob({
-          sourceChatId,
-          targetChatId,
+          sourceChatId: parsed.source,
+          targetChatId: parsed.target,
           ownerChatId: owner,
-          startId,
+          startId: parsed.start,
         });
         await reply(
           client,
           message,
-          `✅ تم إنشاء مهمة نقل #${job.id}\nمن: ${sourceChatId}\nإلى: ${targetChatId}\nمن الرسالة: ${startId}\n\nراح يبدأ خلال ثواني...`,
+          `✅ تم إنشاء مهمة نقل #${job.id}\nمن: \`${parsed.source}\`\nإلى: \`${parsed.target}\`\nيبدأ من الرسالة: ${parsed.start}\n\nراح يبدأ خلال ثواني...`,
         );
       } catch (err) {
         const m = err instanceof Error ? err.message : String(err);
         await reply(client, message, `❌ خطأ: ${m}`);
       }
+      return;
+    }
+
+    case "/from": {
+      const arg = args.find((a) => /^\d+$/.test(a.trim()));
+      if (!arg) {
+        await reply(
+          client,
+          message,
+          "الاستخدام: `/f 500` — يغيّر بداية المهمة الحالية للرسالة 500",
+        );
+        return;
+      }
+      const startId = Number(arg);
+      const job = await setLatestJobStartId(startId);
+      if (!job) {
+        await reply(client, message, "ما فيه أي مهمة لتعديلها");
+        return;
+      }
+      await reply(
+        client,
+        message,
+        `✅ المهمة #${job.id} راح تبدأ من الرسالة ${startId}`,
+      );
       return;
     }
 

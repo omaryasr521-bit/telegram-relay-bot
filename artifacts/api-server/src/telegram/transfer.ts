@@ -463,6 +463,18 @@ export async function resumeLatestJob(): Promise<TransferJob | null> {
   return { ...latest, status: "running" };
 }
 
+export async function setLatestJobStartId(
+  startId: number,
+): Promise<TransferJob | null> {
+  const latest = await getLatestJob();
+  if (!latest) return null;
+  await updateJob(latest.id, {
+    startId,
+    lastProcessedId: startId - 1,
+  });
+  return { ...latest, startId, lastProcessedId: startId - 1 };
+}
+
 export async function getLatestJob(): Promise<TransferJob | null> {
   const all = await db
     .select()
