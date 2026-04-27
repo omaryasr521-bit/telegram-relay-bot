@@ -15,24 +15,26 @@ import {
   getLatestJob,
 } from "./transfer";
 
-const HELP = `🤖 أوامر بوت التحكم:
+const HELP = `🤖 *أوامر بوت التحكم*
+(اضغط على أي أمر لنسخه)
 
-/start — عرض هذه الرسالة
-/help — عرض هذه الرسالة
+\`/start\`
+\`/help\`
 
-📥 إدارة بوتات النقل:
-/addbot <token> — إضافة بوت نقل
-/removebot <id_or_username> — حذف بوت نقل
-/listbots — عرض كل البوتات
+📥 *إدارة بوتات النقل:*
+\`/addbot 123456:ABC...\`
+\`/removebot @username\`
+\`/listbots\`
 
-🔄 إدارة النقل:
-/transfer <source_id> <target_id> [start_id] — بدء نقل جديد
-/pause — إيقاف مؤقت
-/resume — استئناف
-/status — حالة النقل الحالي
+🔄 *إدارة النقل:*
+\`/transfer -100xxxx -100yyyy\`
+\`/transfer -100xxxx -100yyyy 500\`
+\`/pause\`
+\`/resume\`
+\`/status\`
 
-📡 معرفة الـ ID:
-أرسل كلمة "id" في أي قناة أنا فيها وراح أرد بمعرف القناة (يفضل تضيف البوتات هناك أولاً).
+📡 *معرفة الـ ID:*
+أرسل كلمة \`id\` في أي قناة أنا فيها وراح أرد بمعرف القناة.
 `;
 
 function getChatId(message: Api.Message): bigint | null {
@@ -69,6 +71,7 @@ async function reply(
     await client.sendMessage(message.peerId, {
       message: text,
       replyTo: message.id,
+      parseMode: "markdown",
     });
   } catch (err) {
     logger.error({ err }, "Failed to send reply");
