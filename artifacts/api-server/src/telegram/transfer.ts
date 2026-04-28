@@ -92,6 +92,111 @@ async function fetchMessages(
   return out;
 }
 
+async function resolveBotUser(
+  client: TelegramClient,
+  username: string,
+): Promise<Api.TypeInputUser> {
+  const cleaned = username.replace(/^@/, "");
+  const entity = await client.getInputEntity(cleaned);
+  return entity as Api.TypeInputUser;
+}
+
+async function inviteAndPromoteBot(
+  client: TelegramClient,
+  channelPeer: Api.TypeInputPeer,
+  botUser: Api.TypeInputUser,
+  withPostRights: boolean,
+): Promise<void> {
+  const channel = channelPeer as unknown as Api.TypeInputChannel;
+  try {
+    await client.invoke(
+      new Api.channels.InviteToChannel({
+        channel,
+        users: [botUser],
+      }),
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      !/USER_ALREADY_PARTICIPANT|USER_BOT|BOT_GROUPS_BLOCKED/i.test(msg)
+    ) {
+      throw err;
+    }
+  }
+  const rights = new Api.ChatAdminRights({
+    changeInfo: false,
+    postMessages: withPostRights,
+    editMessages: withPostRights,
+    deleteMessages: withPostRights,
+    banUsers: false,
+    inviteUsers: false,
+    pinMessages: false,
+    addAdmins: false,
+    anonymous: false,
+    manageCall: false,
+    other: false,
+  });
+  await client.invoke(
+    new Api.channels.EditAdmin({
+      channel,
+      userId: botUser,
+      adminRights: rights,
+      rank: "نقل",
+    }),
+  );
+}
+
+export async function setupBotsForLatestJob(): Promise<{
+  ok: string[];
+  failed: { username: string; error: string }[];
+} | null> {
+  const client = await ensureConnected();
+  if (!client) return null;
+  const job = await getLatestJob();
+  if (!job) return null;
+  const bots = await getActiveWorkerBots();
+  if (bots.length === 0) return { ok: [], failed: [] };
+  return ensureBotsInChannels(
+    client,
+    job.sourceChatId,
+    job.targetChatId,
+    bots,
+  );
+}
+
+async function ensureBotsInChannels(
+  client: TelegramClient,
+  sourceId: bigint,
+  targetId: bigint,
+  bots: WorkerBotInstance[],
+): Promise<{ ok: string[]; failed: { username: string; error: string }[] }> {
+  const sourcePeer = await resolvePeer(client, sourceId);
+  const targetPeer = await resolvePeer(client, targetId);
+  const ok: string[] = [];
+  const failed: { username: string; error: string }[] = [];
+  for (const b of bots) {
+    const username = b.record.username ?? `bot${b.record.id}`;
+    try {
+      const botUser = await resolveBotUser(client, username);
+      await inviteAndPromoteBot(client, targetPeer, botUser, true);
+      try {
+        await inviteAndPromoteBot(client, sourcePeer, botUser, false);
+      } catch (err) {
+        logger.warn(
+          { err, username },
+          "Could not add bot to source channel (read access may still work via target copy)",
+        );
+      }
+      ok.push(username);
+    } catch (err) {
+      const m = err instanceof Error ? err.message : String(err);
+      logger.error({ err, username }, "Failed to add bot to channels");
+      failed.push({ username, error: m });
+    }
+  }
+  return { ok, failed };
+}
+
 async function getMaxMessageId(
   client: TelegramClient,
   chatId: bigint,
@@ -210,8 +315,42 @@ async function processJob(job: TransferJob): Promise<void> {
   await sendOwnerMessage(
     client,
     job.ownerChatId,
-    `▶️ بدأ النقل #${job.id}\nمن الرسالة ${currentId} إلى ${endId}\nعدد البوتات: ${bots.length}`,
+    `▶️ بدأ النقل #${job.id}\nمن الرسالة ${currentId} إلى ${endId}\nعدد البوتات: ${bots.length}\n\n⏳ جاري إضافة البوتات كمشرفين...`,
   );
+
+  const setup = await ensureBotsInChannels(
+    client,
+    job.sourceChatId,
+    job.targetChatId,
+    bots,
+  );
+  const setupLines: string[] = [];
+  if (setup.ok.length > 0) {
+    setupLines.push(`✅ بوتات جاهزة (${setup.ok.length}): ${setup.ok.map((u) => "@" + u).join(", ")}`);
+  }
+  if (setup.failed.length > 0) {
+    setupLines.push(`⚠️ بوتات فشلت (${setup.failed.length}):`);
+    for (const f of setup.failed) {
+      setupLines.push(`  • @${f.username}: ${f.error.slice(0, 120)}`);
+    }
+    setupLines.push(
+      "تأكد أن حساب الـ userbot مشرف في القناتين مع صلاحية إضافة المشرفين.",
+    );
+  }
+  if (setupLines.length > 0) {
+    await sendOwnerMessage(client, job.ownerChatId, setupLines.join("\n"));
+  }
+  if (setup.ok.length === 0) {
+    await updateJob(job.id, {
+      status: "error",
+      errorMessage: "ما قدرت أضيف أي بوت كمشرف. شيك على صلاحياتك في القناتين.",
+    });
+    return;
+  }
+
+  let lastReportedError = "";
+  let consecutiveFailures = 0;
+  const FAILURE_THRESHOLD = 5;
 
   while (currentId <= endId) {
     const fresh = await refreshJob(job.id);
@@ -317,6 +456,15 @@ async function processJob(job: TransferJob): Promise<void> {
           errorCount: fresh.errorCount + 1,
           lastProcessedId: processedTo,
         });
+        consecutiveFailures++;
+        if (info.message !== lastReportedError) {
+          lastReportedError = info.message;
+          await sendOwnerMessage(
+            client,
+            job.ownerChatId,
+            `⚠️ فشل نسخ ألبوم عند الرسالة ${currentId} عبر @${botInst.record.username ?? botInst.record.id}:\n${info.message}`,
+          );
+        }
       }
     } else {
       try {
@@ -344,13 +492,43 @@ async function processJob(job: TransferJob): Promise<void> {
         }
         logger.warn(
           { err: info.message, currentId },
-          "Single message copy failed (skipping)",
+          "Single message copy failed",
+        );
+        const isMissing = /message_id_invalid|MESSAGE_ID_INVALID|message to copy not found|message to forward not found/i.test(
+          info.message,
         );
         await updateJob(job.id, {
           skippedCount: fresh.skippedCount + 1,
           lastProcessedId: currentId,
         });
+        if (!isMissing) {
+          consecutiveFailures++;
+          if (info.message !== lastReportedError) {
+            lastReportedError = info.message;
+            await sendOwnerMessage(
+              client,
+              job.ownerChatId,
+              `⚠️ فشل نسخ الرسالة ${currentId} عبر @${botInst.record.username ?? botInst.record.id}:\n${info.message}`,
+            );
+          }
+        } else {
+          consecutiveFailures = 0;
+        }
       }
+    }
+
+    if (success) consecutiveFailures = 0;
+    if (consecutiveFailures >= FAILURE_THRESHOLD) {
+      await updateJob(job.id, {
+        status: "paused",
+        errorMessage: `توقف بعد ${consecutiveFailures} فشل متتالي. آخر خطأ: ${lastReportedError}`,
+      });
+      await sendOwnerMessage(
+        client,
+        job.ownerChatId,
+        `⏸️ تم إيقاف المهمة بعد ${consecutiveFailures} فشل متتالي.\nآخر خطأ: ${lastReportedError}\n\nصلّح المشكلة ثم أرسل /go للاستئناف.`,
+      );
+      return;
     }
 
     if (success) {

@@ -14,6 +14,7 @@ import {
   resumeLatestJob,
   getLatestJob,
   setLatestJobStartId,
+  setupBotsForLatestJob,
 } from "./transfer";
 
 const COMMAND_ALIASES: Record<string, string> = {
@@ -38,6 +39,8 @@ const COMMAND_ALIASES: Record<string, string> = {
   "/s": "/status",
   "/st": "/status",
   "/f": "/from",
+  "/u": "/setup",
+  "/su": "/setup",
 };
 
 function parseTransferArgs(args: string[]): {
@@ -73,6 +76,7 @@ const HELP = `🤖 *أوامر مختصرة (حرف واحد)*
 \`/p\` — إيقاف
 \`/go\` — استئناف
 \`/s\` — حالة النقل
+\`/u\` — إضافة البوتات كمشرفين في القناتين يدوياً
 
 📥 *إضافة بوت:*
 \`/a 123456:ABC...\`
@@ -320,6 +324,47 @@ async function handleOwnerCommand(
         message,
         `▶️ تم استئناف المهمة #${job.id} من الرسالة ${job.lastProcessedId + 1}`,
       );
+      return;
+    }
+
+    case "/setup": {
+      const job = await getLatestJob();
+      if (!job) {
+        await reply(
+          client,
+          message,
+          "❌ ما فيه مهمة بعد. أنشئ مهمة بـ /t الأول ثم استخدم /u",
+        );
+        return;
+      }
+      await reply(client, message, "⏳ جاري إضافة البوتات كمشرفين...");
+      try {
+        const result = await setupBotsForLatestJob();
+        if (!result) {
+          await reply(client, message, "❌ ما قدرت أتصل بالـ userbot");
+          return;
+        }
+        const lines: string[] = [];
+        if (result.ok.length > 0) {
+          lines.push(
+            `✅ بوتات جاهزة (${result.ok.length}): ${result.ok.map((u) => "@" + u).join(", ")}`,
+          );
+        }
+        if (result.failed.length > 0) {
+          lines.push(`⚠️ بوتات فشلت (${result.failed.length}):`);
+          for (const f of result.failed) {
+            lines.push(`  • @${f.username}: ${f.error.slice(0, 200)}`);
+          }
+          lines.push(
+            "تأكد أن حسابك مشرف في القناتين مع صلاحية إضافة المشرفين.",
+          );
+        }
+        if (lines.length === 0) lines.push("ما فيه أي بوت لإضافته");
+        await reply(client, message, lines.join("\n"));
+      } catch (err) {
+        const m = err instanceof Error ? err.message : String(err);
+        await reply(client, message, `❌ خطأ: ${m}`);
+      }
       return;
     }
 
