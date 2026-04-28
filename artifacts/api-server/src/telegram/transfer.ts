@@ -73,7 +73,7 @@ async function fetchMessages(
   client: TelegramClient,
   chatId: bigint,
   ids: number[],
-): Promise<Map<number, Api.Message>> {
+): Promise<{ messages: Map<number, Api.Message>; rawTypes: string[] }> {
   const peer = await resolvePeer(client, chatId);
   const result = await client.invoke(
     new Api.channels.GetMessages({
@@ -82,14 +82,16 @@ async function fetchMessages(
     }),
   );
   const out = new Map<number, Api.Message>();
+  const rawTypes: string[] = [];
   if ("messages" in result) {
     for (const m of result.messages) {
+      rawTypes.push(m.className);
       if (m instanceof Api.Message) {
         out.set(m.id, m);
       }
     }
   }
-  return out;
+  return { messages: out, rawTypes };
 }
 
 async function resolveBotUser(
@@ -101,40 +103,25 @@ async function resolveBotUser(
   return entity as Api.TypeInputUser;
 }
 
-async function inviteAndPromoteBot(
+async function promoteBotInChannel(
   client: TelegramClient,
   channelPeer: Api.TypeInputPeer,
   botUser: Api.TypeInputUser,
   withPostRights: boolean,
 ): Promise<void> {
   const channel = channelPeer as unknown as Api.TypeInputChannel;
-  try {
-    await client.invoke(
-      new Api.channels.InviteToChannel({
-        channel,
-        users: [botUser],
-      }),
-    );
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (
-      !/USER_ALREADY_PARTICIPANT|USER_BOT|BOT_GROUPS_BLOCKED/i.test(msg)
-    ) {
-      throw err;
-    }
-  }
   const rights = new Api.ChatAdminRights({
     changeInfo: false,
     postMessages: withPostRights,
     editMessages: withPostRights,
     deleteMessages: withPostRights,
     banUsers: false,
-    inviteUsers: false,
+    inviteUsers: true,
     pinMessages: false,
     addAdmins: false,
     anonymous: false,
     manageCall: false,
-    other: false,
+    other: true,
   });
   await client.invoke(
     new Api.channels.EditAdmin({
@@ -144,6 +131,92 @@ async function inviteAndPromoteBot(
       rank: "نقل",
     }),
   );
+}
+
+async function kickBotFromChannel(
+  client: TelegramClient,
+  channelPeer: Api.TypeInputPeer,
+  botUser: Api.TypeInputUser,
+): Promise<void> {
+  const channel = channelPeer as unknown as Api.TypeInputChannel;
+  const noRights = new Api.ChatAdminRights({
+    changeInfo: false,
+    postMessages: false,
+    editMessages: false,
+    deleteMessages: false,
+    banUsers: false,
+    inviteUsers: false,
+    pinMessages: false,
+    addAdmins: false,
+    anonymous: false,
+    manageCall: false,
+    other: false,
+  });
+  try {
+    await client.invoke(
+      new Api.channels.EditAdmin({
+        channel,
+        userId: botUser,
+        adminRights: noRights,
+        rank: "",
+      }),
+    );
+  } catch {
+    /* ignore — bot may not be admin */
+  }
+  const banAll = new Api.ChatBannedRights({
+    untilDate: 0,
+    viewMessages: true,
+    sendMessages: true,
+    sendMedia: true,
+    sendStickers: true,
+    sendGifs: true,
+    sendGames: true,
+    sendInline: true,
+    embedLinks: true,
+    sendPolls: true,
+    changeInfo: true,
+    inviteUsers: true,
+    pinMessages: true,
+  });
+  try {
+    await client.invoke(
+      new Api.channels.EditBanned({
+        channel,
+        participant: botUser as unknown as Api.TypeInputPeer,
+        bannedRights: banAll,
+      }),
+    );
+  } catch (err) {
+    logger.warn({ err }, "Failed to ban bot");
+    return;
+  }
+  const unban = new Api.ChatBannedRights({
+    untilDate: 0,
+    viewMessages: false,
+    sendMessages: false,
+    sendMedia: false,
+    sendStickers: false,
+    sendGifs: false,
+    sendGames: false,
+    sendInline: false,
+    embedLinks: false,
+    sendPolls: false,
+    changeInfo: false,
+    inviteUsers: false,
+    pinMessages: false,
+  });
+  try {
+    await client.invoke(
+      new Api.channels.EditBanned({
+        channel,
+        participant: botUser as unknown as Api.TypeInputPeer,
+        bannedRights: unban,
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function setupBotsForLatestJob(): Promise<{
@@ -169,32 +242,96 @@ async function ensureBotsInChannels(
   sourceId: bigint,
   targetId: bigint,
   bots: WorkerBotInstance[],
-): Promise<{ ok: string[]; failed: { username: string; error: string }[] }> {
+): Promise<{
+  ok: string[];
+  sourceFailed: { username: string; error: string }[];
+  targetFailed: { username: string; error: string }[];
+}> {
   const sourcePeer = await resolvePeer(client, sourceId);
   const targetPeer = await resolvePeer(client, targetId);
   const ok: string[] = [];
+  const sourceFailed: { username: string; error: string }[] = [];
+  const targetFailed: { username: string; error: string }[] = [];
+  for (const b of bots) {
+    const username = b.record.username ?? `bot${b.record.id}`;
+    let botUser: Api.TypeInputUser;
+    try {
+      botUser = await resolveBotUser(client, username);
+    } catch (err) {
+      const m = err instanceof Error ? err.message : String(err);
+      sourceFailed.push({ username, error: `resolve: ${m}` });
+      targetFailed.push({ username, error: `resolve: ${m}` });
+      continue;
+    }
+    let targetOk = false;
+    let sourceOk = false;
+    try {
+      await promoteBotInChannel(client, targetPeer, botUser, true);
+      targetOk = true;
+    } catch (err) {
+      const m = err instanceof Error ? err.message : String(err);
+      logger.error({ err, username }, "Failed to promote bot in target");
+      targetFailed.push({ username, error: m });
+    }
+    try {
+      await promoteBotInChannel(client, sourcePeer, botUser, false);
+      sourceOk = true;
+    } catch (err) {
+      const m = err instanceof Error ? err.message : String(err);
+      logger.error({ err, username }, "Failed to promote bot in source");
+      sourceFailed.push({ username, error: m });
+    }
+    if (targetOk && sourceOk) ok.push(username);
+  }
+  return { ok, sourceFailed, targetFailed };
+}
+
+async function removeBotsFromChannels(
+  client: TelegramClient,
+  sourceId: bigint,
+  targetId: bigint,
+  bots: WorkerBotInstance[],
+): Promise<{ removed: string[]; failed: { username: string; error: string }[] }> {
+  const sourcePeer = await resolvePeer(client, sourceId);
+  const targetPeer = await resolvePeer(client, targetId);
+  const removed: string[] = [];
   const failed: { username: string; error: string }[] = [];
   for (const b of bots) {
     const username = b.record.username ?? `bot${b.record.id}`;
     try {
       const botUser = await resolveBotUser(client, username);
-      await inviteAndPromoteBot(client, targetPeer, botUser, true);
+      await kickBotFromChannel(client, targetPeer, botUser);
       try {
-        await inviteAndPromoteBot(client, sourcePeer, botUser, false);
+        await kickBotFromChannel(client, sourcePeer, botUser);
       } catch (err) {
-        logger.warn(
-          { err, username },
-          "Could not add bot to source channel (read access may still work via target copy)",
-        );
+        logger.warn({ err, username }, "Failed to kick bot from source");
       }
-      ok.push(username);
+      removed.push(username);
     } catch (err) {
       const m = err instanceof Error ? err.message : String(err);
-      logger.error({ err, username }, "Failed to add bot to channels");
+      logger.error({ err, username }, "Failed to kick bot");
       failed.push({ username, error: m });
     }
   }
-  return { ok, failed };
+  return { removed, failed };
+}
+
+export async function cleanupBotsForLatestJob(): Promise<{
+  removed: string[];
+  failed: { username: string; error: string }[];
+} | null> {
+  const client = await ensureConnected();
+  if (!client) return null;
+  const job = await getLatestJob();
+  if (!job) return null;
+  const bots = await getActiveWorkerBots();
+  if (bots.length === 0) return { removed: [], failed: [] };
+  return removeBotsFromChannels(
+    client,
+    job.sourceChatId,
+    job.targetChatId,
+    bots,
+  );
 }
 
 async function getMaxMessageId(
@@ -364,8 +501,11 @@ async function processJob(job: TransferJob): Promise<void> {
     const targetChatStr = toBotApiChatId(job.targetChatId);
 
     let messages: Map<number, Api.Message>;
+    let rawTypes: string[];
     try {
-      messages = await fetchMessages(client, job.sourceChatId, [currentId]);
+      const fetched = await fetchMessages(client, job.sourceChatId, [currentId]);
+      messages = fetched.messages;
+      rawTypes = fetched.rawTypes;
     } catch (err) {
       logger.error({ err, currentId }, "Failed to fetch message");
       await updateJob(job.id, {
@@ -380,6 +520,12 @@ async function processJob(job: TransferJob): Promise<void> {
     const msg = messages.get(currentId);
 
     if (!msg) {
+      if (currentId % 50 === 0 || currentId < 20) {
+        logger.info(
+          { currentId, rawTypes },
+          "Skipped: no Api.Message returned",
+        );
+      }
       await updateJob(job.id, {
         skippedCount: fresh.skippedCount + 1,
         lastProcessedId: currentId,
@@ -389,6 +535,10 @@ async function processJob(job: TransferJob): Promise<void> {
     }
 
     if (msg.action) {
+      logger.info(
+        { currentId, action: msg.action.className },
+        "Skipped: service message",
+      );
       await updateJob(job.id, {
         skippedCount: fresh.skippedCount + 1,
         lastProcessedId: currentId,
@@ -410,11 +560,11 @@ async function processJob(job: TransferJob): Promise<void> {
       for (let i = nextId; i <= lookahead; i++) lookaheadIds.push(i);
       if (lookaheadIds.length > 0) {
         try {
-          const next = await fetchMessages(
+          const next = (await fetchMessages(
             client,
             job.sourceChatId,
             lookaheadIds,
-          );
+          )).messages;
           for (const id of lookaheadIds) {
             const m = next.get(id);
             if (m && m.groupedId && m.groupedId.toString() === groupedIdStr) {
@@ -578,8 +728,36 @@ async function processJob(job: TransferJob): Promise<void> {
         `✅ منقولة: ${final.copiedCount}`,
         `⏭️ متجاوزة: ${final.skippedCount}`,
         `❌ أخطاء: ${final.errorCount}`,
+        ``,
+        `🧹 جاري إخراج البوتات من القناتين...`,
       ].join("\n"),
     );
+  }
+
+  try {
+    const cleanup = await removeBotsFromChannels(
+      client,
+      job.sourceChatId,
+      job.targetChatId,
+      bots,
+    );
+    const lines: string[] = [];
+    if (cleanup.removed.length > 0) {
+      lines.push(
+        `✅ خرجت البوتات (${cleanup.removed.length}): ${cleanup.removed.map((u) => "@" + u).join(", ")}`,
+      );
+    }
+    if (cleanup.failed.length > 0) {
+      lines.push(`⚠️ فشل إخراج بعض البوتات (${cleanup.failed.length}):`);
+      for (const f of cleanup.failed) {
+        lines.push(`  • @${f.username}: ${f.error.slice(0, 120)}`);
+      }
+    }
+    if (lines.length > 0) {
+      await sendOwnerMessage(client, job.ownerChatId, lines.join("\n"));
+    }
+  } catch (err) {
+    logger.error({ err }, "Cleanup failed");
   }
 }
 

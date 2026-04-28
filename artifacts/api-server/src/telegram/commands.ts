@@ -15,6 +15,7 @@ import {
   getLatestJob,
   setLatestJobStartId,
   setupBotsForLatestJob,
+  cleanupBotsForLatestJob,
 } from "./transfer";
 
 const COMMAND_ALIASES: Record<string, string> = {
@@ -41,6 +42,9 @@ const COMMAND_ALIASES: Record<string, string> = {
   "/f": "/from",
   "/u": "/setup",
   "/su": "/setup",
+  "/k": "/cleanup",
+  "/clean": "/cleanup",
+  "/kick": "/cleanup",
 };
 
 function parseTransferArgs(args: string[]): {
@@ -77,6 +81,7 @@ const HELP = `🤖 *أوامر مختصرة (حرف واحد)*
 \`/go\` — استئناف
 \`/s\` — حالة النقل
 \`/u\` — إضافة البوتات كمشرفين في القناتين يدوياً
+\`/k\` — إخراج البوتات من القناتين
 
 📥 *إضافة بوت:*
 \`/a 123456:ABC...\`
@@ -360,6 +365,40 @@ async function handleOwnerCommand(
           );
         }
         if (lines.length === 0) lines.push("ما فيه أي بوت لإضافته");
+        await reply(client, message, lines.join("\n"));
+      } catch (err) {
+        const m = err instanceof Error ? err.message : String(err);
+        await reply(client, message, `❌ خطأ: ${m}`);
+      }
+      return;
+    }
+
+    case "/cleanup": {
+      const job = await getLatestJob();
+      if (!job) {
+        await reply(client, message, "❌ ما فيه مهمة بعد");
+        return;
+      }
+      await reply(client, message, "⏳ جاري إخراج البوتات من القناتين...");
+      try {
+        const result = await cleanupBotsForLatestJob();
+        if (!result) {
+          await reply(client, message, "❌ ما قدرت أتصل بالـ userbot");
+          return;
+        }
+        const lines: string[] = [];
+        if (result.removed.length > 0) {
+          lines.push(
+            `✅ خرجت البوتات (${result.removed.length}): ${result.removed.map((u) => "@" + u).join(", ")}`,
+          );
+        }
+        if (result.failed.length > 0) {
+          lines.push(`⚠️ بوتات فشلت (${result.failed.length}):`);
+          for (const f of result.failed) {
+            lines.push(`  • @${f.username}: ${f.error.slice(0, 200)}`);
+          }
+        }
+        if (lines.length === 0) lines.push("ما فيه أي بوت لإخراجه");
         await reply(client, message, lines.join("\n"));
       } catch (err) {
         const m = err instanceof Error ? err.message : String(err);
