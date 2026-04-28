@@ -463,15 +463,25 @@ async function processJob(job: TransferJob): Promise<void> {
   );
   const setupLines: string[] = [];
   if (setup.ok.length > 0) {
-    setupLines.push(`✅ بوتات جاهزة (${setup.ok.length}): ${setup.ok.map((u) => "@" + u).join(", ")}`);
+    setupLines.push(
+      `✅ بوتات جاهزة في القناتين (${setup.ok.length}): ${setup.ok.map((u) => "@" + u).join(", ")}`,
+    );
   }
-  if (setup.failed.length > 0) {
-    setupLines.push(`⚠️ بوتات فشلت (${setup.failed.length}):`);
-    for (const f of setup.failed) {
+  if (setup.targetFailed.length > 0) {
+    setupLines.push(`⚠️ فشل في الهدف (${setup.targetFailed.length}):`);
+    for (const f of setup.targetFailed) {
       setupLines.push(`  • @${f.username}: ${f.error.slice(0, 120)}`);
     }
+  }
+  if (setup.sourceFailed.length > 0) {
+    setupLines.push(`⚠️ فشل في المصدر (${setup.sourceFailed.length}):`);
+    for (const f of setup.sourceFailed) {
+      setupLines.push(`  • @${f.username}: ${f.error.slice(0, 120)}`);
+    }
+  }
+  if (setup.targetFailed.length > 0 || setup.sourceFailed.length > 0) {
     setupLines.push(
-      "تأكد أن حساب الـ userbot مشرف في القناتين مع صلاحية إضافة المشرفين.",
+      "تأكد أن حسابك مشرف في القناتين مع صلاحية إضافة المشرفين.",
     );
   }
   if (setupLines.length > 0) {
@@ -480,7 +490,8 @@ async function processJob(job: TransferJob): Promise<void> {
   if (setup.ok.length === 0) {
     await updateJob(job.id, {
       status: "error",
-      errorMessage: "ما قدرت أضيف أي بوت كمشرف. شيك على صلاحياتك في القناتين.",
+      errorMessage:
+        "ما قدرت أضيف أي بوت كمشرف. شيك على صلاحياتك في القناتين.",
     });
     return;
   }
